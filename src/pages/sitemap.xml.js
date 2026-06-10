@@ -12,16 +12,21 @@ export const GET = async () => {
 
   const now = new Date().toISOString();
 
-  // Static pages (built-in)
-  const staticPages = [{ loc: "/", lastmod: now, priority: 1 }];
-
-  const footerPages = [
-    { loc: "/contact-us/", lastmod: now, priority: 0.3 },
-    { loc: "/privacy-policy/", lastmod: now, priority: 0.3 },
-    { loc: "/dmca/", lastmod: now, priority: 0.3 },
+  const staticPages = [
+    { loc: "/", lastmod: now, priority: 1.0, changefreq: "hourly" },
+    { loc: "/blog/", lastmod: now, priority: 0.7, changefreq: "daily" },
+    { loc: "/rojadirecta/", lastmod: now, priority: 0.9, changefreq: "daily" },
+    { loc: "/methstreams-alternative/", lastmod: now, priority: 0.9, changefreq: "daily" },
+    { loc: "/buffstreams-alternative/", lastmod: now, priority: 0.8, changefreq: "daily" },
+    { loc: "/crackstreams-alternative/", lastmod: now, priority: 0.8, changefreq: "daily" },
+    { loc: "/totalsportek-alternative/", lastmod: now, priority: 0.8, changefreq: "daily" },
+    { loc: "/sitemap-links/", lastmod: now, priority: 0.4, changefreq: "weekly" },
+    { loc: "/contact-us/", lastmod: now, priority: 0.3, changefreq: "monthly" },
+    { loc: "/privacy-policy/", lastmod: now, priority: 0.3, changefreq: "monthly" },
+    { loc: "/dmca/", lastmod: now, priority: 0.3, changefreq: "monthly" },
   ];
 
-  // Blog posts
+  const dynamicPages = [];
   const blogPosts = [
     "rojadirecta-2026-best-free-sports-streams",
     "footybite-alternative-top-free-soccer-streams-2026",
@@ -33,11 +38,9 @@ export const GET = async () => {
       loc: `/blog/${slug}/`,
       lastmod: now,
       priority: 0.7,
+      changefreq: "weekly",
     });
   });
-
-  // Dynamic SSR pages (fetch from API)
-  let dynamicPages = [];
   try {
     const matchesData = await fetchMatches('all');
     if (matchesData.length > 0) {
@@ -46,6 +49,7 @@ export const GET = async () => {
           loc: `/live/${slugify(match.category)}/${slugify(`${match.title}`)}/${match.id}/`,
           lastmod: now,
           priority: 0.8,
+          changefreq: "hourly",
         });
       });
     }
@@ -53,7 +57,7 @@ export const GET = async () => {
     console.error("Error fetching sitemap dynamic pages:", error);
   }
 
-  const urls = [...staticPages, ...footerPages, ...dynamicPages];
+  const urls = [...staticPages, ...dynamicPages];
 
   const body = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -61,9 +65,9 @@ ${urls
       .map(
         (url) => `
   <url>
-    <loc>${PUBLIC_BASE_URL}${url.loc}</loc>
+    <loc>${new URL(url.loc, PUBLIC_BASE_URL).toString()}</loc>
     ${url.lastmod ? `<lastmod>${url.lastmod}</lastmod>` : ""}
-    <changefreq>daily</changefreq>
+    <changefreq>${url.changefreq || "daily"}</changefreq>
     ${url.priority ? `<priority>${url.priority}</priority>` : ""}
   </url>
 `,

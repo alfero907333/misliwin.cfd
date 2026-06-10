@@ -7,8 +7,7 @@ export const GET = () => {
 Allow: /
 Disallow: 
 
-Sitemap: ${PUBLIC_BASE_URL}/sitemap.xml
-Sitemap: ${PUBLIC_BASE_URL}/sitemap-index.xml`;
+Sitemap: ${PUBLIC_BASE_URL}/sitemap.xml`;
 
   return new Response(body.trim(), {
     headers: {

@@ -23,5 +23,6 @@ pnpm-debug.log*
 # temp files
 *.tmp
 *.temp
+.env
 .DS_Store
 Thumbs.db

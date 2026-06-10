@@ -6,7 +6,7 @@ import sitemap from '@astrojs/sitemap';
 
 // https://astro.build/config
 export default defineConfig({
-  site: 'https://bakax.xyz',
+  site: process.env.PUBLIC_BASE_URL || 'https://misliwin.cfd',
   output: "server",
   adapter: cloudflare({
     platformProxy: {
