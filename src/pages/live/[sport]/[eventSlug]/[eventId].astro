@@ -1,0 +1,585 @@
+---
+import Layout from "../../../../layouts/Layout.astro";
+import translateTeam from "../../../../utils/translateTeams";
+import slugify from "../../../../utils/slugify";
+import { API_BASE_URL } from "../../../../utils/api";
+
+let { eventSlug, eventId } = Astro.params;
+
+// Clean eventId from trailing slashes if any
+if (eventId && eventId.endsWith('/')) {
+  eventId = eventId.slice(0, -1);
+}
+
+const SITE_NAME = import.meta.env.SITE_NAME;
+const PUBLIC_BASE_URL = import.meta.env.PUBLIC_BASE_URL;
+
+interface APIMatch {
+    id: string;
+    title: string;
+    category: string;
+    date: number;
+    poster?: string;
+    popular: boolean;
+    teams?: {
+        home?: {
+            name: string;
+            badge: string;
+        },
+        away?: {
+            name: string;
+            badge: string;
+        }
+    };
+    sources: {
+        source: string;
+        id: string;
+    }[];
+}
+
+interface Stream {
+    id: string;
+    streamNo: number;
+    language: string;
+    hd: boolean;
+    embedUrl: string;
+    source: string;
+}
+
+let match: APIMatch | undefined;
+let streams: Stream[] = [];
+let sportName = "";
+
+// No fake fallback streams - show proper "no stream" UI instead
+const fallbackStreams: Stream[] = [];
+
+// Fallback match in case API fails - use URL info to make it meaningful
+const sportFromUrl = Astro.params.sport || "football";
+const titleFromSlug = eventSlug 
+  ? eventSlug.replace(/-/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase())
+  : "Live Match";
+
+const fallbackMatch: APIMatch = {
+  id: eventId || "fallback-match",
+  title: titleFromSlug,
+  category: sportFromUrl,
+  date: Date.now(),
+  popular: true,
+  sources: [
+    { source: "fallback", id: "1" },
+  ]
+};
+
+// Helper: fetch with timeout using AbortController
+async function fetchWithTimeout(url: string, timeoutMs = 7000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    return res;
+  } catch (e) {
+    clearTimeout(timer);
+    throw e;
+  }
+}
+
+// Fetch event data - wrapped in try/catch so page NEVER throws 500
+try {
+  const apiBase = import.meta.env.API || import.meta.env.PUBLIC_API_URL || "https://streamed.pk";
+
+  // Fetch sports and matches with timeout - if either fails, we use fallback
+  let allMatches: APIMatch[] = [];
+  let allSports: any[] = [];
+
+  try {
+    const [matchesRes, sportsRes] = await Promise.allSettled([
+      fetchWithTimeout(`${apiBase}/api/matches/all`, 8000),
+      fetchWithTimeout(`${apiBase}/api/sports`, 5000),
+    ]);
+
+    if (matchesRes.status === 'fulfilled' && matchesRes.value.ok) {
+      allMatches = await matchesRes.value.json();
+    }
+    if (sportsRes.status === 'fulfilled' && sportsRes.value.ok) {
+      allSports = await sportsRes.value.json();
+    }
+  } catch (fetchErr) {
+    console.error("API fetch failed (timeout or network):", fetchErr);
+  }
+  
+  // Find match by ID
+  match = allMatches.find((m: APIMatch) => m.id === eventId);
+
+  if (!match) {
+    match = allMatches.find((m: APIMatch) => m.id.toLowerCase() === eventId?.toLowerCase());
+  }
+
+  if (!match) {
+    console.log("Match not found in API, using fallback with URL data");
+    match = fallbackMatch;
+  }
+
+  // Determine sport name
+  const sport = allSports.find((s: any) => s.id === match?.category);
+  sportName = sport ? sport.name : (match.category || "Sports");
+
+  // Fetch streams for real (non-fallback) matches
+  if (match.sources && match.sources.length > 0 && match.id !== "fallback-match") {
+    try {
+      const streamPromises = match.sources.map((source: any) =>
+        fetchWithTimeout(`${apiBase}/api/stream/${source.source}/${source.id}`, 6000)
+          .then((r: Response) => r.ok ? r.json() : [])
+          .catch(() => [])
+      );
+      const allSourceStreams = await Promise.allSettled(streamPromises);
+      
+      const flattenedStreams = allSourceStreams
+        .filter((r: PromiseSettledResult<any>) => r.status === 'fulfilled')
+        .flatMap((r: PromiseSettledResult<any>) => (r as PromiseFulfilledResult<any>).value);
+      
+      if (flattenedStreams.length > 0) {
+        // embedUrl from streamed.pk API is a plain URL (not base64)
+        streams = flattenedStreams.filter((s: any) => s.embedUrl && typeof s.embedUrl === 'string');
+      }
+    } catch (e) {
+      console.error("Stream fetch error:", e);
+    }
+  }
+} catch (err: any) {
+  // Last resort catch - page will NEVER return 500
+  console.error("Match Page Critical Error, using all fallbacks:", err);
+  match = fallbackMatch;
+  sportName = Astro.params.sport || "Sports";
+  streams = fallbackStreams;
+}
+
+// Build plain stream URLs list for client-side JS
+// streamed.pk returns embedUrl as a plain URL directly
+const streamUrls = streams.map((s: Stream) => ({
+  url: s.embedUrl,
+  label: `${s.language || 'Multi'} - Link`,
+  hd: s.hd
+}));
+
+const sportTranslations: { [key: string]: string } = {
+  'football': 'Football',
+  'basketball': 'Basketball',
+  'baseball': 'Baseball',
+  'hockey': 'Hockey',
+  'tennis': 'Tennis',
+  'mma': 'MMA',
+  'boxing': 'Boxing',
+  'motorsports': 'Motorsports',
+  'motor-sports': 'Motorsports',
+  'american-football': 'American Football',
+  'fight': 'Fight (UFC, Boxing)',
+  'rugby': 'Rugby',
+  'cricket': 'Cricket',
+  'volleyball': 'Volleyball',
+  'golf': 'Golf',
+  'snooker': 'Snooker',
+  'darts': 'Darts'
+};
+
+const translateSport = (id: string, name: string) => {
+  return sportTranslations[id] || name;
+};
+
+const formatDateEnglish = (date: Date) => {
+  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  
+  const dayName = days[date.getDay()];
+  const day = date.getDate().toString().padStart(2, '0');
+  const monthName = months[date.getMonth()];
+  const hours = date.getHours().toString().padStart(2, '0');
+  const minutes = date.getMinutes().toString().padStart(2, '0');
+  
+  return `${dayName}, ${monthName} ${day} - ${hours}:${minutes}`;
+};
+
+const home = match.teams?.home?.name || (match.title && match.title.includes(' vs ') ? match.title.split(' vs ')[0] : match.title || "Home Team");
+const away = match.teams?.away?.name || (match.title && match.title.includes(' vs ') ? match.title.split(' vs ')[1] : match.title || "Away Team");
+
+const displayHome = home;
+const displayAway = away;
+
+const eventDate = new Date(match.date);
+const eventDateTimeStr = formatDateEnglish(eventDate);
+
+const cleanTeams = `${displayHome} vs ${displayAway}`;
+const translatedSportName = sportName;
+const cleanLeague = sportName;
+
+const eventDateOnly = eventDate.toLocaleDateString('en-US', { day: '2-digit', month: 'long', year: 'numeric' });
+const eventTimeOnly = eventDate.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+
+let pageTitle = `${displayHome} vs ${displayAway} | Rojadirecta Live`;
+if (pageTitle.length > 60) {
+  pageTitle = `${displayHome} vs ${displayAway} Live Stream`.slice(0, 60).trimEnd();
+}
+
+let pageDesc = `Watch ${displayHome} vs ${displayAway} live in HD with kickoff time, match info, and free streaming links on EuroMoon.`;
+if (pageDesc.length > 160) {
+  pageDesc = `Live coverage for ${displayHome} vs ${displayAway} with kickoff time and streaming links on EuroMoon.`.slice(0, 160).trimEnd();
+}
+
+export const prerender = false;
+---
+
+<Layout
+  title={pageTitle}
+  description={pageDesc}
+  keywords={`${displayHome}, ${displayAway}, Rojadirecta, live stream, watch online, free football streams, Footybite, Methstreams`}
+>
+  <script type="application/ld+json" is:inline set:html={JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "SportsEvent",
+    "name": `${displayHome} vs ${displayAway}`,
+    "startDate": eventDate.toISOString(),
+    "description": pageDesc,
+    "homeTeam": {
+      "@type": "SportsTeam",
+      "name": displayHome
+    },
+    "awayTeam": {
+      "@type": "SportsTeam",
+      "name": displayAway
+    },
+    "sport": translatedSportName,
+    "eventStatus": "https://schema.org/EventScheduled",
+    "url": Astro.url.href
+  })} slot="head" />
+  <script type="application/ld+json" is:inline set:html={JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": PUBLIC_BASE_URL
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": translatedSportName,
+        "item": `${PUBLIC_BASE_URL}/#${slugify(match.category)}`
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": `${displayHome} vs ${displayAway}`,
+        "item": Astro.url.href
+      }
+    ]
+  })} slot="head" />
+
+  <!-- New Left Fixed Ad -->
+  <div class="fixed left-2 top-1/2 -translate-y-1/2 z-50 hidden 2xl:block">
+    <div class="theme-card p-1 rounded shadow-2xl border border-[var(--border-color)]">
+      <script is:inline>
+        atOptions = {
+          'key' : 'd02622d9659afe12ca14a3a06f5d211d',
+          'format' : 'iframe',
+          'height' : 600,
+          'width' : 160,
+          'params' : {}
+        };
+      </script>
+      <script is:inline src="https://www.highperformanceformat.com/d02622d9659afe12ca14a3a06f5d211d/invoke.js"></script>
+    </div>
+  </div>
+
+  <div class="pt-10 px-4 max-w-3xl mx-auto text-left">
+    <div
+      class="space-y-6 text-center relative p-6 sm:p-8 rounded-2xl theme-card border border-white/10 shadow-2xl backdrop-blur-md"
+    >
+      <!-- Breadcrumbs -->
+      <nav class="flex text-xs sm:text-sm theme-text-secondary mb-4 justify-start" aria-label="Breadcrumb">
+        <ol class="flex items-center space-x-2">
+          <li><a href="/" class="hover:text-brand">Home</a></li>
+          <li class="flex items-center gap-2">
+            <span>/</span>
+            <span class="theme-text-primary font-bold">{translatedSportName}</span>
+          </li>
+          <li class="flex items-center gap-2">
+            <span>/</span>
+            <span class="opacity-60">{displayHome} vs {displayAway}</span>
+          </li>
+        </ol>
+      </nav>
+
+      <!-- Page Title -->
+      <h1
+        class="text-2xl sm:text-4xl font-black theme-text-primary animate-fadeIn wrap-break-word leading-tight"
+      >
+        {displayHome} vs {displayAway} Live Stream - {translatedSportName}
+      </h1>
+
+      <!-- League and Date Info -->
+      <div
+        class="flex flex-col sm:flex-row justify-center items-center gap-3 text-sm theme-text-secondary mt-2 animate-fadeIn"
+      >
+        <span class="px-4 py-1.5 rounded-full bg-[#f3a833] font-black text-black shadow-md uppercase tracking-wider"
+          >{translatedSportName}</span
+        >
+        <span class="sm:ml-2 font-medium theme-card px-3 py-1.5 rounded-full border border-white/5">
+          • {eventDateTimeStr}
+        </span>
+      </div>
+
+      <!-- New Ad Above Player -->
+      <script is:inline src="https://pl28628825.effectivecpmnetwork.com/b6/7e/bd/b67ebd052fffa424c74041830e8cad41.js"></script>
+      <div class="flex justify-center mb-6">
+        <div class="theme-card p-1 rounded border border-[var(--border-color)] shadow-lg overflow-hidden max-w-full">
+          <script is:inline>
+            atOptions = {
+              'key' : '2d67c45dabb79e6925ac1db9a9056d21',
+              'format' : 'iframe',
+              'height' : 90,
+              'width' : 728,
+              'params' : {}
+            };
+          </script>
+          <script is:inline src="https://www.highperformanceformat.com/2d67c45dabb79e6925ac1db9a9056d21/invoke.js"></script>
+        </div>
+      </div>
+
+      <!-- Player Section -->
+      <div class="w-full mt-6 flex flex-col gap-4">
+        <div class="aspect-video bg-black rounded-xl overflow-hidden shadow-2xl border border-white/5 relative group">
+          {streams.length > 0 ? (
+            <div id="player-container" class="w-full h-full flex flex-col items-center justify-center bg-neutral-900 relative">
+              <div class="absolute inset-0 bg-[url('https://upload.wikimedia.org/wikipedia/commons/d/d3/Soccerball.svg')] bg-center bg-no-repeat opacity-5 blur-sm"></div>
+              
+              <!-- Click overlay with play button -->
+              <div 
+                id="initial-watch-overlay" 
+                class="absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/90 cursor-pointer group/overlay"
+              >
+                <div class="relative z-10 flex flex-col items-center gap-6 p-4">
+                  <div class="w-24 h-24 bg-brand rounded-full flex items-center justify-center shadow-[0_0_50px_rgba(243,168,51,0.4)] group-hover/overlay:scale-110 transition-transform duration-500">
+                    <svg class="w-12 h-12 text-black translate-x-1" fill="currentColor" viewBox="0 0 24 24">
+                      <path d="M8 5v14l11-7z"></path>
+                    </svg>
+                  </div>
+                  
+                  <div class="text-center">
+                    <h3 class="text-2xl font-black theme-text-primary uppercase italic mb-2 tracking-tight">Live Stream Ready</h3>
+                    <p class="theme-text-secondary text-sm mb-4 max-w-[250px] mx-auto">Click to watch {displayHome} vs {displayAway} in HD</p>
+                    
+                    <div id="upcoming-notice" class="hidden mb-4 p-3 rounded-lg bg-brand/10 border border-brand/20">
+                      <p class="text-brand text-xs font-bold uppercase tracking-wider">
+                        ⚠️ Stream will start near match time. Please refresh then.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Player iframe wrapper -->
+              <div id="player-wrapper" class="w-full h-full absolute inset-0"></div>
+            </div>
+          ) : (
+            <div class="flex flex-col items-center justify-center h-full text-white/50 gap-4 p-8">
+              <span class="text-6xl animate-pulse">📡</span>
+              <p class="font-bold text-lg">Live stream will start soon...</p>
+              <p class="text-sm opacity-60">Please refresh the page near the match time</p>
+            </div>
+          )}
+          
+          <!-- Loading Overlay -->
+          <div id="player-loader" class="absolute inset-0 bg-black/80 flex items-center justify-center z-20 hidden">
+            <div class="flex flex-col items-center gap-3">
+              <div class="w-10 h-10 border-4 border-brand border-t-transparent rounded-full animate-spin"></div>
+              <p class="text-brand font-bold text-sm">Loading stream...</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Source Switcher Buttons -->
+        {streams && streams.length > 1 && (
+          <div class="flex flex-wrap justify-center gap-2 py-4 px-2">
+            {streams.map((stream, idx) => (
+              <button
+                class={`source-btn px-5 py-2.5 rounded-xl font-black text-xs sm:text-sm uppercase tracking-wider transition-all border-2 shadow-lg ${
+                  idx === 0 
+                    ? "bg-brand border-brand text-black scale-105" 
+                    : "theme-card border-[var(--border-color)] theme-text-primary hover:border-brand/50"
+                }`}
+                data-url={stream.embedUrl}
+                data-idx={idx}
+              >
+                {stream.language || 'Multi'} - Link {idx + 1} {stream.hd ? '🔴 HD' : ''}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <!-- Ad Below Player -->
+      <div class="flex justify-center mt-6">
+        <div class="theme-card p-1 rounded border border-[var(--border-color)] shadow-lg overflow-hidden">
+          <script is:inline>
+            atOptions = {
+              'key' : '7f52c62f48d43c5a9ab700c5231e3e39',
+              'format' : 'iframe',
+              'height' : 250,
+              'width' : 300,
+              'params' : {}
+            };
+          </script>
+          <script is:inline src="https://www.highperformanceformat.com/7f52c62f48d43c5a9ab700c5231e3e39/invoke.js"></script>
+        </div>
+      </div>
+
+      <script is:inline define:vars={{ streamUrls, matchDate: match.date }}>
+        const playerWrapper = document.getElementById('player-wrapper');
+        const loader = document.getElementById('player-loader');
+        const sourceBtns = document.querySelectorAll('.source-btn');
+        const overlay = document.getElementById('initial-watch-overlay');
+        const upcomingNotice = document.getElementById('upcoming-notice');
+
+        // Show notice if match is in the future (> 10 min from now)
+        const now = Date.now();
+        if (matchDate > now + 600000) {
+          if (upcomingNotice) upcomingNotice.classList.remove('hidden');
+        }
+
+        function loadStream(streamUrl) {
+          if (!playerWrapper || !streamUrl) return;
+
+          // Show loader
+          if (loader) loader.classList.remove('hidden');
+
+          // Hide overlay immediately
+          if (overlay) overlay.style.display = 'none';
+
+          // Create fresh iframe
+          playerWrapper.innerHTML = '';
+          const iframe = document.createElement('iframe');
+          iframe.id = 'main-player';
+          iframe.style.cssText = 'width:100%;height:100%;border:0;';
+          iframe.setAttribute('allow', 'autoplay; fullscreen; encrypted-media; picture-in-picture; camera; microphone');
+          iframe.setAttribute('allowfullscreen', 'true');
+          iframe.setAttribute('scrolling', 'no');
+          iframe.setAttribute('frameborder', '0');
+          iframe.src = streamUrl;
+
+          playerWrapper.appendChild(iframe);
+
+          iframe.onload = () => {
+            if (loader) loader.classList.add('hidden');
+          };
+
+          // Fallback: hide loader after 8 sec anyway
+          setTimeout(() => {
+            if (loader) loader.classList.add('hidden');
+          }, 8000);
+        }
+
+        // On overlay click -> load first stream
+        if (overlay && streamUrls && streamUrls.length > 0) {
+          overlay.addEventListener('click', () => {
+            const firstUrl = streamUrls[0].url;
+            loadStream(firstUrl);
+          });
+        }
+
+        // Source switcher buttons
+        sourceBtns.forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const url = btn.getAttribute('data-url');
+
+            // Update active button style
+            sourceBtns.forEach(b => {
+              b.classList.remove('bg-brand', 'border-brand', 'text-black', 'scale-105');
+              b.classList.add('theme-card', 'border-[var(--border-color)]', 'theme-text-primary');
+            });
+            btn.classList.add('bg-brand', 'border-brand', 'text-black', 'scale-105');
+            btn.classList.remove('theme-card', 'border-[var(--border-color)]', 'theme-text-primary');
+
+            if (url) loadStream(url);
+          });
+        });
+      </script>
+
+      <div class="prose max-w-none theme-text-primary">
+        <div class="theme-card rounded-xl p-6 mb-8 border border-[var(--border-color)] bg-white/5 backdrop-blur-sm">
+          <p class="theme-text-secondary leading-relaxed">
+            This event page for <strong>{displayHome}</strong> vs <strong>{displayAway}</strong> keeps the most important details in one place, including kickoff time, stream access, and a quick match summary. If you usually look for <strong>Rojadirecta</strong>, <strong>Footybite</strong>, or <strong>MethStreams</strong>, this page is designed to get you to the live action faster.
+          </p>
+        </div>
+
+        <h2 class="text-3xl font-black text-[#f3a833] border-b border-[var(--border-color)] pb-3 mb-6">
+          Match Overview
+        </h2>
+        <p class="text-lg leading-relaxed mb-6">
+          <strong>{displayHome}</strong> and <strong>{displayAway}</strong> meet in a live {translatedSportName} fixture that fans can follow here from one dedicated page. Instead of opening multiple tabs to search for updates, you can check the event time, open the player, and switch sources if another link gives a smoother result.
+        </p>
+
+        <div class="theme-card p-6 rounded-xl my-8 border shadow-inner">
+          <h3 class="text-xl font-bold mb-4 text-[#f3a833]">Match Information</h3>
+          <ul class="space-y-3">
+            <li class="flex gap-2"><strong>Sport:</strong> <span>{translatedSportName}</span></li>
+            <li class="flex gap-2"><strong>Fixture:</strong> <span>{displayHome} vs {displayAway}</span></li>
+            <li class="flex gap-2"><strong>Date:</strong> <span>{eventDateOnly}</span></li>
+            <li class="flex gap-2"><strong>Kickoff:</strong> <span>{eventTimeOnly}</span></li>
+          </ul>
+        </div>
+
+        <h2 class="text-2xl font-black text-[#f3a833] mb-4 mt-12">How This Page Helps</h2>
+        <div class="space-y-6">
+          <p class="leading-relaxed">
+            The page is built for quick viewing. Open the player when the stream is live, use the available source buttons, and keep this tab ready before kickoff so you do not have to search again at the last minute.
+          </p>
+          <p class="leading-relaxed">
+            Whether you are following a major football clash, an NBA matchup, or another featured event, EuroMoon keeps the watch flow simple and direct for desktop and mobile users.
+          </p>
+        </div>
+
+        <h2 class="text-2xl font-black text-[#f3a833] mb-4 mt-12">Best Way to Watch</h2>
+        <div class="theme-card p-5 rounded-lg my-8 border-l-4 border-[#f3a833] shadow-sm">
+          <ul class="space-y-3 theme-text-secondary">
+            <li class="flex gap-2"><span class="text-[#f3a833]">1.</span> Open the player a few minutes before kickoff.</li>
+            <li class="flex gap-2"><span class="text-[#f3a833]">2.</span> Try another source if the first option feels slow.</li>
+            <li class="flex gap-2"><span class="text-[#f3a833]">3.</span> Refresh near match time if the stream starts late.</li>
+          </ul>
+        </div>
+
+        <div class="theme-card p-6 rounded-xl my-8 border shadow-md">
+          <h3 class="text-xl font-bold mb-4 text-[#f3a833]">Quick Viewing Notes</h3>
+          <p class="leading-relaxed theme-text-secondary">
+            Stream availability can improve closer to the scheduled start. Keeping this event page open makes it easier to return to the player and follow <strong>{displayHome} vs {displayAway}</strong> without repeating your search.
+          </p>
+        </div>
+
+        <h2 class="text-2xl font-black text-[#f3a833] mb-4 mt-12">Frequently Asked Questions</h2>
+        <div class="space-y-4 mb-16">
+          <div class="theme-card p-6 rounded-xl shadow-md border border-[var(--border-color)]">
+            <h4 class="font-black text-[#f3a833] mb-2">When does the match start?</h4>
+            <p class="theme-text-secondary text-sm leading-relaxed">Kickoff is scheduled for {eventTimeOnly} on {eventDateOnly}.</p>
+          </div>
+          <div class="theme-card p-6 rounded-xl shadow-md border border-[var(--border-color)]">
+            <h4 class="font-black text-[#f3a833] mb-2">Can I switch stream sources?</h4>
+            <p class="theme-text-secondary text-sm leading-relaxed">Yes. If multiple links are available, use the source buttons to try the option that works best for you.</p>
+          </div>
+          <div class="theme-card p-6 rounded-xl shadow-md border border-[var(--border-color)]">
+            <h4 class="font-black text-[#f3a833] mb-2">Does the page work on mobile?</h4>
+            <p class="theme-text-secondary text-sm leading-relaxed">Yes. The event layout is designed to be easy to use on phones, tablets, and desktop browsers.</p>
+          </div>
+        </div>
+
+        <div class="theme-card p-10 rounded-2xl text-center shadow-2xl mb-16 border border-white/5">
+          <h2 class="text-4xl font-black mb-6">Watch {displayHome} vs {displayAway}</h2>
+          <p class="text-lg leading-relaxed max-w-2xl mx-auto opacity-90">
+            Keep this page ready for kickoff and use the available stream options when the live coverage begins.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+</Layout>

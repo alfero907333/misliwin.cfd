@@ -1,0 +1,668 @@
+---
+import Layout from "../layouts/Layout.astro";
+import slugify from "../utils/slugify";
+import translateTeam from "../utils/translateTeams";
+import { fetchSports, fetchMatches, ENDPOINTS } from "../utils/api";
+
+interface APIMatch {
+    id: string;
+    title: string;
+    category: string;
+    date: number;
+    poster?: string;
+    popular: boolean;
+    teams?: {
+        home?: {
+            name: string;
+            badge: string;
+        },
+        away?: {
+            name: string;
+            badge: string;
+        }
+    };
+    sources: {
+        source: string;
+        id: string;
+    }[];
+}
+
+interface Sport {
+    id: string;
+    name: string;
+}
+
+// Fallback sports data with sample matches if API fails
+const now = Date.now();
+const fallbackSports = [
+  {
+    sport_id: 'football',
+    sport: 'Soccer',
+    league_schedule: [
+      { id: '1', title: 'Real Madrid vs Barcelona', category: 'football', date: now, popular: true },
+      { id: '2', title: 'Manchester United vs Liverpool', category: 'football', date: now + 3600000, popular: true },
+      { id: '3', title: 'Bayern Munich vs Borussia Dortmund', category: 'football', date: now + 7200000, popular: true },
+      { id: '4', title: 'Juventus vs Inter Milan', category: 'football', date: now + 86400000, popular: true }
+    ]
+  },
+  {
+    sport_id: 'basketball',
+    sport: 'Basketball',
+    league_schedule: [
+      { id: '6', title: 'Celtics vs Heat', category: 'basketball', date: now, popular: true },
+      { id: '7', title: 'Bulls vs Knicks', category: 'basketball', date: now + 86400000, popular: true }
+    ]
+  },
+  {
+    sport_id: 'cricket',
+    sport: 'Cricket',
+    league_schedule: [
+      { id: '17', title: 'Australia vs England', category: 'cricket', date: now, popular: true },
+      { id: '18', title: 'South Africa vs India', category: 'cricket', date: now + 86400000, popular: true }
+    ]
+  },
+  {
+    sport_id: 'american-football',
+    sport: 'American Football',
+    league_schedule: [
+      { id: '26', title: 'Ravens vs Bengals', category: 'american-football', date: now, popular: true },
+      { id: '29', title: 'Seahawks vs Cardinals', category: 'american-football', date: now + 86400000, popular: true }
+    ]
+  }
+];
+
+let allSports = [];
+
+try {
+  const [sportsData, matchesData] = await Promise.all([
+    fetchSports(),
+    fetchMatches('all') // Use 'all' or 'today' as needed
+  ]);
+
+  if (sportsData.length > 0) {
+    // Filter matches for Today and Tomorrow only
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const dayAfterTomorrow = new Date(today);
+    dayAfterTomorrow.setDate(today.getDate() + 2); // Covers today and tomorrow
+
+    const filteredMatches = matchesData.filter(m => {
+      const matchDate = new Date(m.date);
+      return matchDate >= today && matchDate < dayAfterTomorrow;
+    });
+
+    // Extract LIVE matches (using popular flag or currently live based on date)
+    // In many APIs, 'live' matches are those whose date is past but not too far past.
+    // Or we can check if they are marked as popular for the 'Live' section.
+    // However, let's just create a 'LIVE' category from all matches that are currently happening.
+    const liveMatches = matchesData.filter(m => {
+      const matchTime = m.date;
+      const nowTime = Date.now();
+      // Match is live if it started in the last 2.5 hours and is not in the future
+      return nowTime >= matchTime && nowTime <= (matchTime + 9000000); 
+    });
+
+    // Group matches by category
+    const groupedMatches = sportsData.map(sport => {
+      // For buttons grid: check if there are ANY matches for this sport in the full list
+      const hasAnyMatchesInAPI = matchesData.some(m => m.category === sport.id);
+      
+      // For matches list: only the filtered ones
+      const sportMatches = filteredMatches.filter(m => m.category === sport.id);
+      
+      return {
+        sport: sport.name,
+        sport_id: sport.id,
+        league_schedule: sportMatches,
+        isVisibleInGrid: hasAnyMatchesInAPI
+      };
+    }).filter(s => s.isVisibleInGrid);
+
+    // Create a special LIVE category if there are live matches
+    const liveCategory = {
+      sport: 'LIVE',
+      sport_id: 'live',
+      league_schedule: liveMatches,
+      isVisibleInGrid: liveMatches.length > 0
+    };
+
+    // Move Football to the top, then others, then LIVE at the end
+    const footballIdx = groupedMatches.findIndex(s => s.sport_id === 'football');
+    let finalSports = [];
+    
+    if (footballIdx > -1) {
+      const football = groupedMatches.splice(footballIdx, 1)[0];
+      finalSports.push(football);
+    }
+
+    // Add remaining sports
+    finalSports = [...finalSports, ...groupedMatches];
+
+    // Add LIVE at the end if it exists
+    if (liveCategory.isVisibleInGrid) {
+      finalSports.push(liveCategory);
+    }
+    
+    allSports = finalSports;
+  }
+} catch (error) {
+  console.error("Error fetching schedule:", error);
+}
+
+// If no sports from API, use fallback
+if (allSports.length === 0) {
+  console.log("Using fallback sports data");
+  allSports = fallbackSports;
+} else {
+  console.log("Using API sports data");
+}
+
+const SHOW_ADS = import.meta.env.SHOW_ADS === "true";
+
+const sportIcons = {
+  football: "⚽",
+  basketball: "🏀",
+  baseball: "⚾",
+  hockey: "🏒",
+  mma: "🥋",
+  boxing: "🥊",
+  tennis: "🎾",
+  cricket: "🏏",
+  live: "🔴",
+  rugby: "🏉",
+  volleyball: "🏐",
+  motorsports: "🏎️",
+  fight: "🥊",
+  american: "🏈",
+  "american-football": "🏈",
+  golf: "⛳",
+  snooker: "🎱",
+  darts: "🎯"
+};
+
+export const prerender = false;
+
+const translateSportsData = (str: string) => {
+  if (!str) return str;
+  const translations: { [key: string]: string } = {
+    'Football': 'Football',
+    'Basketball': 'Basketball',
+    'Baseball': 'Baseball',
+    'Hockey': 'Hockey',
+    'Tennis': 'Tennis',
+    'MMA': 'MMA',
+    'Boxing': 'Boxing',
+    'Motorsports': 'Motorsports',
+    'Motor Sports': 'Motorsports',
+    'American Football': 'American Football',
+    'Fight (UFC, Boxing)': 'Fight (UFC, Boxing)',
+    'Rugby': 'Rugby',
+    'Cricket': 'Cricket',
+    'Volleyball': 'Volleyball',
+    'Golf': 'Golf',
+    'Snooker': 'Snooker',
+    'Darts': 'Darts'
+  };
+  return translations[str] || str;
+};
+
+const formatDateEnglish = (date: Date) => {
+  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  
+  const dayName = days[date.getDay()];
+  const day = date.getDate().toString().padStart(2, '0');
+  const monthName = months[date.getMonth()];
+  const hours = date.getHours().toString().padStart(2, '0');
+  const minutes = date.getMinutes().toString().padStart(2, '0');
+  
+  return `${dayName}, ${monthName} ${day} - ${hours}:${minutes}`;
+};
+---
+
+<Layout
+title="Rojadirecta | Footybite | MethStreams Live Streams"
+description="Watch free live sports in HD on EuroMoon. Stream football, NFL, NBA, UFC, cricket, and more with fast links and no signup required."
+keywords="methstreams, buffstreams, crackstreams, live football, free soccer streams, watch football online, live sports, footybite"
+>
+
+  <!-- Left Side Ad -->
+  <div id="homepage-left-ad" class="fixed left-2 top-1/2 -translate-y-1/2 z-50 hidden xl:block">
+    <button 
+      onclick="document.getElementById('homepage-left-ad').style.display='none'"
+      class="absolute -top-8 left-0 bg-red-500 text-white text-xs px-2 py-1 rounded-t-md font-bold shadow-lg"
+    >
+      Close ×
+    </button>
+    <div class="theme-card p-1 rounded shadow-2xl border border-[var(--border-color)]">
+      <script is:inline>
+        atOptions = {
+          'key' : 'fca2ab263aa6fc8898d958614f68778d',
+          'format' : 'iframe',
+          'height' : 50,
+          'width' : 320,
+          'params' : {}
+        };
+      </script>
+      <script is:inline src="https://www.highperformanceformat.com/fca2ab263aa6fc8898d958614f68778d/invoke.js"></script>
+    </div>
+  </div>
+
+  <!-- Hero Banner Section -->
+       <div class="w-full px-2 sm:px-4 mb-8">
+         <div class="mx-auto max-w-4xl">
+           <div class="relative overflow-hidden rounded-[1.5rem] theme-card text-center py-4 px-4 sm:px-12 shadow-2xl border border-[var(--border-color)]">
+             <!-- Background decorative elements -->
+             <div class="absolute top-0 left-0 w-full h-full overflow-hidden pointer-events-none">
+               <div class="absolute -top-32 -left-32 w-64 h-64 bg-brand/10 rounded-full blur-[80px]"></div>
+               <div class="absolute -bottom-32 -right-32 w-64 h-64 bg-brand/5 rounded-full blur-[80px]"></div>
+             </div>
+     
+             <div class="relative z-10 flex flex-col items-center justify-center gap-2">
+                <div class="flex flex-col md:flex-row items-center justify-center gap-3 md:gap-6">
+                  <div class="bg-brand p-2 sm:p-3 rounded-2xl shadow-2xl animate-bounce-slow border-2 border-white/10">
+                    <img src="https://upload.wikimedia.org/wikipedia/commons/d/d3/Soccerball.svg" alt="Sports Logo" class="w-10 h-10 sm:w-16 sm:h-16 object-contain" />
+                  </div>
+                  <h1 class="text-xl sm:text-3xl font-black tracking-tighter theme-text-primary leading-tight uppercase italic">
+                    EuroMoon – Rojadirecta, Footybite & MethStreams
+                  </h1>
+                </div>
+
+                <div class="max-w-[1400px] w-full">
+                  <p class="theme-text-secondary text-xs sm:text-base font-bold leading-relaxed">
+                    Experience top-tier live sports on EuroMoon. Your free Rojadirecta, Footybite, and MethStreams alternative for HD Soccer, NFL, NBA, and UFC. Instant access, no signup.
+                  </p>
+                </div>
+              </div>
+           </div>
+         </div>
+       </div>
+
+   <!-- Sports Grid Section -->
+   <div class="w-full px-2 sm:px-4 mb-12">
+     <div class="mx-auto max-w-4xl">
+       <div class="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-3">
+         {allSports
+           .filter(sport => !['tennis', 'rugby', 'darts', 'golf', 'snooker'].includes(sport.sport_id))
+           .map((sport, index) => {
+           const icon = sportIcons[sport.sport_id] || "🏆";
+           const isActive = index === 0; // First sport (Football) is active by default
+           
+           return (
+             <a 
+               href={`#${slugify(sport.sport)}`}
+               class={`flex flex-col items-center justify-center p-3 rounded-2xl transition-all duration-500 shadow-xl border-2 hover:scale-105 group sport-filter-btn relative overflow-hidden aspect-square ${
+                 isActive 
+                   ? "bg-gradient-to-br from-brand to-orange-600 border-brand text-black active shadow-brand/20" 
+                   : "theme-card border-transparent hover:border-brand/50 backdrop-blur-md bg-white/5"
+               }`}
+             >
+               <!-- Shine effect on hover -->
+               <div class="absolute inset-0 w-full h-full bg-gradient-to-r from-transparent via-white/10 to-transparent -translate-x-full group-hover:animate-[shimmer_1.5s_infinite] pointer-events-none"></div>
+               
+               <div class="flex flex-col items-center justify-center gap-1 sm:gap-2 z-10">
+                 <span class={`text-3xl sm:text-4xl group-hover:scale-110 transition-transform duration-500 ${isActive ? "drop-shadow-[0_0_10px_rgba(0,0,0,0.3)]" : "grayscale-[0.3] group-hover:grayscale-0"}`} style={{display:'block',textAlign:'center'}}>
+                   {icon}
+                 </span>
+                 <span class="text-[10px] sm:text-xs font-black uppercase tracking-tight text-center leading-tight break-words px-1">
+                   {sport.sport}
+                 </span>
+               </div>
+               
+               {isActive && (
+                 <div class="absolute bottom-1 w-1.5 h-1.5 bg-black rounded-full"></div>
+               )}
+             </a>
+           );
+         })}
+       </div>
+      </div>
+    </div>
+
+    <!-- Ad Banner Below Sports Buttons -->
+    <div class="flex justify-center mb-8 px-2">
+      <div class="theme-card p-2 rounded border border-[var(--border-color)] shadow-sm overflow-hidden max-w-full">
+        <script is:inline>
+          atOptions = {
+            'key' : 'ddc09e00e28567418bcb98e9a0ad61ba',
+            'format' : 'iframe',
+            'height' : 60,
+            'width' : 468,
+            'params' : {}
+          };
+        </script>
+        <script is:inline src="https://www.highperformanceformat.com/ddc09e00e28567418bcb98e9a0ad61ba/invoke.js"></script>
+       </div>
+     </div>
+
+     <script is:inline src="https://pl29615482.effectivecpmnetwork.com/58/5f/7c/585f7cc114f89126f0146e0d09126da5.js"></script>
+ 
+     <div class="mx-auto mb-4 max-w-4xl">
+    <div class="mx-3 space-y-8">
+      <!-- Ads and other content continue here -->
+
+<div class="theme-card rounded-xl p-4 shadow-xl border backdrop-blur-sm">
+      <div id="no-matches-found" class="hidden py-10 text-center theme-text-secondary">
+        <div class="text-4xl mb-4">🔍</div>
+        <p class="text-lg font-bold">No matches found matching your search.</p>
+        <p class="text-sm">Try searching for another team or tournament.</p>
+      </div>
+      {
+        allSports.map((sport : any) => {
+            return (
+              <div class="mb-12 last:mb-0 sport-section" id={slugify(sport.sport)}>
+                <div class="flex items-center gap-3 mb-6 border-b border-[var(--border-color)] pb-2">
+                  <h2 class="text-2xl font-black theme-text-primary uppercase tracking-wider">
+                    {sport.sport}
+                  </h2>
+                  <span class="bg-[#f3a833] text-black text-[10px] font-bold px-2 py-0.5 rounded-full uppercase">
+                    {sport.league_schedule.length > 0 ? 'Live' : 'Coming Soon'}
+                  </span>
+                </div>
+            
+
+{sport.league_schedule.length > 0 ? (
+<div class="space-y-4 mt-2">
+  {sport.league_schedule.map((event: APIMatch) => {
+    const home = event.teams?.home?.name || event.title.split(' vs ')[0];
+    const away = event.teams?.away?.name || event.title.split(' vs ')[1];
+
+    const displayHome = home;
+    const displayAway = away;
+
+    const eventDate = new Date(event.date);
+    const eventTimeStr = eventDate.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const eventDateFormatted = formatDateEnglish(eventDate);
+
+    return (
+      <a
+        href={`/live/${slugify(sport.sport_id)}/${slugify(`${event.title}`)}/${event.id}/`}
+        class="group grid grid-cols-12 items-center theme-card theme-card-hover transition-all duration-300 rounded-lg px-3 py-4 sm:px-4 sm:py-5 border shadow-md match-card gap-2 sm:gap-4"
+        data-search={`${displayHome} ${displayAway} ${sport.sport}`.toLowerCase()}
+      >
+        {/* LEFT TEAM */}
+        <div class="col-span-4 sm:col-span-4 flex items-center gap-2 sm:gap-3 min-w-0">
+          <div class="relative shrink-0">
+            {event.teams?.home?.badge ? (
+              <img
+                src={ENDPOINTS.BADGE(event.teams.home.badge)}
+                alt={displayHome}
+                class="w-8 h-8 sm:w-12 sm:h-12 object-contain drop-shadow-md"
+                loading="lazy"
+                decoding="async"
+                onerror="this.style.display='none'"
+              />
+            ) : (
+              <div class="w-8 h-8 sm:w-12 sm:h-12 flex items-center justify-center bg-neutral-500/10 rounded-full text-base sm:text-xl z-10" style={{textAlign:'center',display:'flex',alignItems:'center',justifyContent:'center'}}>
+                {sportIcons[sport.sport_id] || "🏆"}
+              </div>
+            )}
+          </div>
+          <span class="theme-text-primary font-bold text-xs sm:text-lg tracking-tight sm:tracking-wide leading-tight break-words overflow-hidden">
+            {displayHome}
+          </span>
+        </div>
+
+        {/* CENTER INFO */}
+        <div class="col-span-4 sm:col-span-4 flex flex-col items-center justify-center gap-1 sm:gap-2">
+          <div class="flex items-center gap-2">
+            <div 
+              class="match-status-container flex flex-col items-center" 
+              data-timestamp={event.date}
+            >
+              {/* This will be updated by JS */}
+              <span class="text-[10px] sm:text-xs font-black theme-text-secondary uppercase tracking-widest bg-neutral-500/10 px-2 py-0.5 rounded-full status-text">
+                {eventTimeStr}
+              </span>
+            </div>
+          </div>
+          <div class="theme-text-secondary text-[8px] sm:text-[10px] font-bold uppercase tracking-tighter sm:tracking-normal text-center leading-tight">
+            {eventDateFormatted}
+          </div>
+          <div class="mt-1">
+            <span class="bg-brand/10 text-brand text-[9px] sm:text-[10px] px-2 py-1 rounded-md uppercase font-black group-hover:bg-brand group-hover:text-black transition-colors duration-300 shadow-sm border border-brand/20">
+              Watch Now
+            </span>
+          </div>
+        </div>
+
+        {/* RIGHT TEAM */}
+        <div class="col-span-4 sm:col-span-4 flex items-center justify-end gap-2 sm:gap-3 text-right min-w-0">
+          <span class="theme-text-primary font-bold text-xs sm:text-lg tracking-tight sm:tracking-wide leading-tight break-words overflow-hidden">
+            {displayAway}
+          </span>
+          <div class="relative shrink-0">
+            {event.teams?.away?.badge ? (
+              <img
+                src={ENDPOINTS.BADGE(event.teams.away.badge)}
+                alt={displayAway}
+                class="w-8 h-8 sm:w-12 sm:h-12 object-contain drop-shadow-md"
+                loading="lazy"
+                decoding="async"
+                onerror="this.style.display='none'"
+              />
+            ) : (
+              <div class="w-8 h-8 sm:w-12 sm:h-12 flex items-center justify-center bg-neutral-500/10 rounded-full text-base sm:text-xl z-10" style={{textAlign:'center',display:'flex',alignItems:'center',justifyContent:'center'}}>
+                {sportIcons[sport.sport_id] || "🏆"}
+              </div>
+            )}
+          </div>
+        </div>
+      </a>
+    );
+  })}
+</div>
+) : (
+  <div class="theme-card rounded-xl p-8 text-center">
+    <div class="text-5xl mb-4">{sportIcons[sport.sport_id] || "🏆"}</div>
+    <p class="theme-text-secondary text-lg font-bold">No live {sport.sport} streams right now!</p>
+    <p class="theme-text-secondary mt-2 text-sm">Check back later for exciting matches!</p>
+  </div>
+)}
+              </div>
+            );
+        })
+      }
+
+      <!-- Detailed Content Section (Article) -->
+      <div class="space-y-12 my-16">
+        <div class="theme-card rounded-2xl p-6 sm:p-10 shadow-xl border backdrop-blur-sm prose prose-invert max-w-none theme-text-secondary leading-relaxed article-content">
+          <h2>Rojadirecta | Footybite | MethStreams on EuroMoon</h2>
+
+          <p>EuroMoon brings today&apos;s live sports into one clean schedule so fans can move from football to UFC, NBA, NFL, cricket, and more without wasting time on dead links. If you usually search for <strong>Rojadirecta</strong>, <strong>Footybite</strong>, or <strong>MethStreams</strong>, this homepage gives you a faster way to find the next match and open a working stream page in seconds.</p>
+
+          <p>Everything is arranged for quick access. Pick a sport, scan the fixtures, and jump into the event page when kickoff gets close. The goal is simple: less searching, fewer distractions, and a better path to free HD sports streaming every day.</p>
+
+          <h2>Why Fans Use EuroMoon</h2>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-8 my-8 not-prose">
+            <div class="p-4 rounded-xl bg-white/5 border border-white/10">
+              <h3 class="text-xl font-bold text-brand mb-2">Fast Match Access</h3>
+              <p class="text-sm">Open the homepage, choose a sport, and get straight to today&apos;s fixture list without extra steps.</p>
+            </div>
+
+            <div class="p-4 rounded-xl bg-white/5 border border-white/10">
+              <h3 class="text-xl font-bold text-brand mb-2">HD Stream Pages</h3>
+              <p class="text-sm">Each event page is built to help viewers reach live streams quickly with a simple watch flow.</p>
+            </div>
+
+            <div class="p-4 rounded-xl bg-white/5 border border-white/10">
+              <h3 class="text-xl font-bold text-brand mb-2">Multi-Sport Coverage</h3>
+              <p class="text-sm">Football, basketball, cricket, combat sports, and major US leagues all stay easy to browse from one place.</p>
+            </div>
+
+            <div class="p-4 rounded-xl bg-white/5 border border-white/10">
+              <h3 class="text-xl font-bold text-brand mb-2">Mobile Friendly Layout</h3>
+              <p class="text-sm">The design works smoothly on phones, tablets, and desktops, so you can check fixtures anywhere.</p>
+            </div>
+          </div>
+
+          <h2>Sports You Can Follow Today</h2>
+          <p>EuroMoon is built for fans who do not want separate websites for different competitions. The schedule regularly highlights matches from major football leagues, NBA and NFL action, cricket tournaments, MMA cards, boxing nights, motorsports, and more.</p>
+          <ul>
+            <li>Football coverage for league matches, cups, and international fixtures.</li>
+            <li>NBA and other basketball games with direct event pages.</li>
+            <li>NFL and American football matchups during the full season.</li>
+            <li>UFC, boxing, and fight events for combat sports viewers.</li>
+            <li>Cricket, baseball, hockey, and motorsports in one schedule.</li>
+          </ul>
+
+          <h2>How to Start Watching</h2>
+          <p>Using the site is straightforward. Browse the sports grid, open the match you want, and use the live event page when the stream is available. If one source is busy or delayed, the event page makes it easier to try another option and stay with the action.</p>
+
+          <h2 class="mt-12">Quick Answers</h2>
+
+          <div class="space-y-6 not-prose mt-8">
+            <div class="faq-item border-b border-[var(--border-color)] pb-6 last:border-0">
+              <h3 class="text-lg font-bold theme-text-primary mb-2">Is EuroMoon a Rojadirecta alternative?</h3>
+              <p class="text-sm theme-text-secondary">Yes. EuroMoon helps fans find live football and multi-sport event pages in a simpler format than many older directory-style sites.</p>
+            </div>
+
+            <div class="faq-item border-b border-[var(--border-color)] pb-6 last:border-0">
+              <h3 class="text-lg font-bold theme-text-primary mb-2">Does it work like Footybite and MethStreams?</h3>
+              <p class="text-sm theme-text-secondary">It serves the same kind of audience by focusing on free access to live sports pages, while keeping navigation cleaner and faster.</p>
+            </div>
+
+            <div class="faq-item border-b border-[var(--border-color)] pb-6 last:border-0">
+              <h3 class="text-lg font-bold theme-text-primary mb-2">What sports are available most often?</h3>
+              <p class="text-sm theme-text-secondary">Football, NFL, NBA, UFC, boxing, cricket, baseball, hockey, and motorsports are commonly featured across the schedule.</p>
+            </div>
+
+            <div class="faq-item border-b border-[var(--border-color)] pb-6 last:border-0">
+              <h3 class="text-lg font-bold theme-text-primary mb-2">Do I need an account?</h3>
+              <p class="text-sm theme-text-secondary">No signup is required to browse matches and open the event pages from the main schedule.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+       </div>
+
+<script is:inline>
+  const searchInput = document.getElementById('match-search');
+  const sportSections = document.querySelectorAll('.sport-section');
+  const noMatchesMsg = document.getElementById('no-matches-found');
+  const sportBtns = document.querySelectorAll('.sport-filter-btn');
+
+  // Initialize: show ALL sport sections
+  sportSections.forEach((section) => {
+    section.classList.remove('hidden');
+  });
+
+  // Handle sport filter button clicks
+  sportBtns.forEach((btn, index) => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault(); // Prevent default anchor click
+      
+      // Remove active state from all buttons
+      sportBtns.forEach(b => {
+        b.classList.remove('bg-gradient-to-br', 'from-brand', 'to-orange-600', 'border-brand', 'text-black', 'active', 'shadow-brand/20');
+        b.classList.add('theme-card', 'border-transparent', 'bg-white/5');
+      });
+      
+      // Add active state to clicked button
+      btn.classList.add('bg-gradient-to-br', 'from-brand', 'to-orange-600', 'border-brand', 'text-black', 'active', 'shadow-brand/20');
+      btn.classList.remove('theme-card', 'border-transparent', 'bg-white/5');
+      
+      // Scroll to the clicked sport's section (keep ALL sports still visible)
+      sportSections[index].scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
+
+  if (searchInput) {
+    searchInput.addEventListener('input', (e) => {
+      const searchTerm = e.target.value.toLowerCase().trim();
+      let hasAnyMatches = false;
+
+      sportSections.forEach(section => {
+        const cards = section.querySelectorAll('.match-card');
+        let hasMatchesInSection = false;
+
+        cards.forEach(card => {
+          const searchData = card.getAttribute('data-search');
+          if (searchData.includes(searchTerm)) {
+            card.classList.remove('hidden');
+            card.classList.add('grid');
+            hasMatchesInSection = true;
+            hasAnyMatches = true;
+          } else {
+            card.classList.remove('grid');
+            card.classList.add('hidden');
+          }
+        });
+
+        if (hasMatchesInSection) {
+          section.classList.remove('hidden');
+        } else {
+          section.classList.add('hidden');
+        }
+      });
+
+      if (hasAnyMatches) {
+        noMatchesMsg.classList.add('hidden');
+      } else {
+        noMatchesMsg.classList.remove('hidden');
+      }
+    });
+  }
+
+  // FAQ Accordion
+  const faqQuestions = document.querySelectorAll('.faq-question');
+  faqQuestions.forEach(question => {
+    question.addEventListener('click', () => {
+      const answer = question.nextElementSibling;
+      const icon = question.querySelector('.faq-icon');
+      
+      // Toggle visibility
+      const isHidden = answer.classList.contains('hidden');
+      
+      // Close all other FAQs first (optional but nice)
+      document.querySelectorAll('.faq-answer').forEach(ans => ans.classList.add('hidden'));
+      document.querySelectorAll('.faq-icon').forEach(i => i.style.transform = 'rotate(0deg)');
+      
+      if (isHidden) {
+        answer.classList.remove('hidden');
+        icon.style.transform = 'rotate(180deg)';
+      }
+    });
+  });
+
+  // Match Status & Countdown Timer
+  function updateMatchStatuses() {
+    const containers = document.querySelectorAll('.match-status-container');
+    const now = new Date().getTime();
+
+    containers.forEach(container => {
+      const timestamp = parseInt(container.getAttribute('data-timestamp'));
+      const statusText = container.querySelector('.status-text');
+      const diff = timestamp - now;
+
+      if (diff <= 0) {
+        // Match is LIVE
+        if (!statusText.classList.contains('is-live')) {
+          statusText.innerHTML = `<span class="flex items-center gap-1.5 text-red-500"><span class="w-1.5 h-1.5 bg-red-500 rounded-full animate-pulse"></span>LIVE</span>`;
+          statusText.classList.add('is-live');
+          statusText.classList.remove('theme-text-secondary');
+          statusText.parentElement.parentElement.parentElement.classList.add('border-red-500/30');
+        }
+      } else {
+        // Match is Upcoming - Show Countdown
+        const hours = Math.floor(diff / (1000 * 60 * 60));
+        const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+        const seconds = Math.floor((diff % (1000 * 60)) / 1000);
+
+        let countdownStr = '';
+        if (hours > 0) countdownStr += `${hours}h `;
+        countdownStr += `${minutes}m ${seconds}s`;
+        
+        statusText.innerHTML = `<span class="text-brand font-bold">Starts in: ${countdownStr}</span>`;
+      }
+    });
+  }
+
+  // Initial call and set interval
+  updateMatchStatuses();
+  setInterval(updateMatchStatuses, 1000);
+</script>
+</Layout>
