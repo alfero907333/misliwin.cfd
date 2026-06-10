@@ -1,0 +1,111 @@
+---
+import "../styles/global.css";
+import Navbar from "../components/ui/Navbar.astro";
+import Footer from "../components/ui/Footer.astro";
+
+const SITE_NAME = import.meta.env.SITE_NAME || "SiteName";
+
+const {
+  title = "Methstreams | Footybite | Rojadirecta – Watch Free Live Sports Streams HD.",
+  description = "Rojadirecta and Footybite alternative for free live soccer streams. Watch Methstreams, NFL, NBA, UFC, MLB and more in HD. No signup required, instant access.",
+  keywords = "methstreams, buffstreams, crackstreams, live football, free soccer streams, watch football online, live sports, footybite",
+  canonical = ""
+} = Astro.props;
+
+const PUBLIC_BASE_URL = import.meta.env.PUBLIC_BASE_URL;
+
+const canonicalUrl = canonical || new URL(Astro.url.pathname, PUBLIC_BASE_URL).toString().replace(/\/$/, '') + '/';
+---
+
+<!doctype html>
+<html lang="en" class="scroll-smooth">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="https://upload.wikimedia.org/wikipedia/commons/d/d3/Soccerball.svg" />
+    <title>{title}</title>
+    <meta name="robots" content="index,follow" />
+    <meta itemprop="description" name="description" content={description} />
+    <meta name="keywords" content={keywords} />
+    <link rel="canonical" href={canonicalUrl} />
+    <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
+    <meta property="og:title" content={title} />
+    <meta property="og:type" content="website" />
+    <meta name="msvalidate.01" content="BFFF0110E42A5E514F0526F2D5657C78" />
+    <meta property="og:url" content={canonicalUrl} />
+    <meta property="og:image:alt" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:site_name" content={SITE_NAME} />
+    <meta property="og:video" content={canonicalUrl} />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:site" content={SITE_NAME} />
+    <meta name="twitter:url" content={canonicalUrl} />
+    <meta itemprop="image" content="https://upload.wikimedia.org/wikipedia/commons/d/d3/Soccerball.svg" />
+    <meta property="og:image" content="https://upload.wikimedia.org/wikipedia/commons/d/d3/Soccerball.svg" />
+    <meta name="twitter:image" content="https://upload.wikimedia.org/wikipedia/commons/d/d3/Soccerball.svg" />
+    
+    {Astro.url.pathname === "/" && (
+      <>
+        <script type="application/ld+json" is:inline set:html={JSON.stringify({
+          "@context": "https://schema.org",
+          "@type": "WebSite",
+          "name": "Rojadirecta",
+          "url": PUBLIC_BASE_URL,
+          "potentialAction": {
+            "@type": "SearchAction",
+            "target": `${PUBLIC_BASE_URL}/?q={search_term_string}`,
+            "query-input": "required name=search_term_string"
+          }
+        })} />
+        <script type="application/ld+json" is:inline set:html={JSON.stringify({
+          "@context": "https://schema.org",
+          "@type": "Organization",
+          "name": "Rojadirecta",
+          "url": PUBLIC_BASE_URL,
+          "logo": "https://upload.wikimedia.org/wikipedia/commons/d/d3/Soccerball.svg",
+          "sameAs": []
+        })} />
+      </>
+    )}
+    <style is:global>
+      @keyframes bounce-slow {
+        0%, 100% { transform: translateY(0); }
+        50% { transform: translateY(-10px); }
+      }
+      .animate-bounce-slow {
+        animation: bounce-slow 3s ease-in-out infinite;
+      }
+      @keyframes shimmer {
+        0% { transform: translateX(-100%); }
+        100% { transform: translateX(100%); }
+      }
+    </style>
+    <script is:inline>
+      // Default theme is 'dark' (moon)
+      const theme = (() => {
+        if (typeof localStorage !== 'undefined' && localStorage.getItem('theme')) {
+          return localStorage.getItem('theme');
+        }
+        return 'dark';
+      })();
+    
+      if (theme === 'light') {
+        document.documentElement.classList.add('light');
+      } else {
+        document.documentElement.classList.remove('light');
+      }
+    </script>
+    <slot name="head" />
+  </head>
+  <body class="flex flex-col h-screen">
+    <Navbar />
+
+    <main class="flex-1">
+      <slot />
+    </main>
+    <Footer />
+  </body>
+</html>

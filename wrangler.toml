@@ -1,0 +1,10 @@
+name = "buycefir-cfd"
+compatibility_date = "2024-06-09"
+compatibility_flags = ["nodejs_compat"]
+pages_build_output_dir = "./dist"
+
+[vars]
+SITE_NAME = "Rojadirecta"
+API = "https://streamed.pk"
+PUBLIC_API_URL = "https://streamed.pk"
+PUBLIC_BASE_URL = "https://buycefir.cfd"

@@ -1,0 +1,66 @@
+---
+import Layout from "../../layouts/Layout.astro";
+
+const posts = [
+  {
+    slug: "rojadirecta-2026-best-free-sports-streams",
+    title: "Rojadirecta Streams Guide for 2026",
+    description: "See how EuroMoon helps Rojadirecta fans find football, NBA, NFL, and UFC streams with clean pages, quick schedules, and fast access in 2026.",
+    date: "2026-06-01",
+    category: "Featured"
+  },
+  {
+    slug: "footybite-alternative-top-free-soccer-streams-2026",
+    title: "Footybite Alternative for Live Football 2026",
+    description: "Explore a stronger Footybite alternative for 2026 with live football schedules, backup links, mobile-friendly pages, and coverage beyond soccer.",
+    date: "2026-05-30",
+    category: "Alternatives"
+  },
+  {
+    slug: "methstreams-alternative-watch-sports-free-hd-2026",
+    title: "MethStreams Alternative for Free HD Sports 2026",
+    description: "Find a stable MethStreams alternative for 2026 with live NFL, NBA, UFC, football, and more in HD through a faster, simpler EuroMoon experience.",
+    date: "2026-05-28",
+    category: "Alternatives"
+  }
+];
+
+const title = "Rojadirecta | Footybite | MethStreams Blog";
+const description = "Read EuroMoon guides on Rojadirecta, Footybite, and MethStreams alternatives, live match access, and free sports streaming updates.";
+---
+
+<Layout title={title} description={description}>
+  <div class="max-w-4xl mx-auto px-4 py-16">
+    <h1 class="text-4xl sm:text-5xl font-black mb-4 theme-text-primary italic uppercase tracking-tighter">
+      Our <span class="text-brand">Blog</span>
+    </h1>
+    <p class="theme-text-secondary mb-12 text-lg max-w-2xl">
+      Latest guides, alternatives, and updates for the world of free live sports streaming.
+    </p>
+
+    <div class="grid gap-8">
+      {posts.map(post => (
+        <article class="theme-card p-6 sm:p-8 rounded-2xl border border-[var(--border-color)] hover:border-brand/50 transition-all group shadow-lg">
+          <div class="flex items-center gap-4 mb-4">
+            <span class="px-3 py-1 rounded-full bg-brand/10 text-brand text-xs font-bold uppercase tracking-wider">
+              {post.category}
+            </span>
+            <time class="text-xs theme-text-secondary">{post.date}</time>
+          </div>
+          <a href={`/blog/${post.slug}`} class="block">
+            <h2 class="text-2xl sm:text-3xl font-black theme-text-primary mb-4 group-hover:text-brand transition-colors tracking-tight italic uppercase">
+              {post.title}
+            </h2>
+          </a>
+          <p class="theme-text-secondary leading-relaxed mb-6">
+            {post.description}
+          </p>
+          <a href={`/blog/${post.slug}`} class="inline-flex items-center gap-2 text-brand font-bold uppercase text-sm tracking-widest hover:gap-3 transition-all">
+            Read More
+            <span>→</span>
+          </a>
+        </article>
+      ))}
+    </div>
+  </div>
+</Layout>

@@ -1,0 +1,336 @@
+---
+import "../../../../../styles/global.css";
+import { fetchSports, fetchMatches, fetchStreams } from "../../../../../utils/api";
+
+let { eventId } = Astro.params;
+
+// Clean eventId from trailing slashes if any
+if (eventId && eventId.endsWith('/')) {
+  eventId = eventId.slice(0, -1);
+}
+
+interface APIMatch {
+    id: string;
+    title: string;
+    category: string;
+    date: number;
+    poster?: string;
+    popular: boolean;
+    teams?: {
+        home?: {
+            name: string;
+            badge: string;
+        },
+        away?: {
+            name: string;
+            badge: string;
+        }
+    };
+    sources: {
+        source: string;
+        id: string;
+    }[];
+}
+
+interface Stream {
+    id: string;
+    streamNo: number;
+    language: string;
+    hd: boolean;
+    embedUrl: string;
+    source: string;
+}
+
+let match: APIMatch | undefined;
+let streams: Stream[] = [];
+let sportName = "";
+
+// Fetch event data
+try {
+  const [allMatches, allSports] = await Promise.all([
+    fetchMatches('all'),
+    fetchSports()
+  ]);
+
+  if (allMatches.length === 0) {
+    throw new Response(`Matches API Unavailable`, { status: 503 });
+  }
+
+  match = allMatches.find(m => m.id === eventId);
+
+  if (!match) {
+    // Check if it's a case-sensitive issue
+    match = allMatches.find(m => m.id.toLowerCase() === eventId?.toLowerCase());
+  }
+
+  if (!match) {
+    throw new Response("Event not found", { status: 404 });
+  }
+
+  const sport = allSports.find(s => s.id === match?.category);
+  sportName = sport ? sport.name : (match.category || "Sports");
+
+  // Fetch streams for the first source
+  if (match.sources && match.sources.length > 0) {
+    const source = match.sources[0];
+    try {
+      const rawStreams = await fetchStreams(source.source, source.id);
+      if (rawStreams.length > 0) {
+        // Base64 encode URLs
+        streams = rawStreams.map(s => ({
+          ...s,
+          embedUrl: s.embedUrl ? Buffer.from(s.embedUrl).toString('base64') : ''
+        })).filter(s => s.embedUrl);
+      }
+    } catch (e) {
+      console.error("Stream fetch error:", e);
+    }
+  }
+} catch (err: any) {
+  // Catch network errors or thrown Responses
+  if (err instanceof Response) throw err;
+  console.error("Play Page Error:", err);
+  throw new Response(err.message || "Internal Server Error", { status: 500 });
+}
+
+const SITE_NAME = import.meta.env.SITE_NAME || "Rojadirecta";
+
+export const prerender = false;
+---
+
+<!doctype html>
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{match ? `Watch ${match.title} Live Stream | ${SITE_NAME}` : `Watch Today's Matches Live Stream | ${SITE_NAME}`}</title>
+    <meta name="description" content={match ? `Watch ${match.title} live stream on ${SITE_NAME}. Best free soccer streams & totalsportek alternative in HD, no subscription needed.` : `Watch today's matches live on ${SITE_NAME}. #1 free soccer streams and totalsportek alternative online.`} />
+    <meta name="keywords" content={match ? `${SITE_NAME.toLowerCase()}, live stream, watch ${match.title} online, free football streams` : `${SITE_NAME.toLowerCase()}, live football, free soccer streams, watch football online`} />
+    <meta name="robots" content="noindex, follow" />
+    <script is:inline type="text/javascript" data-cfasync="false">
+      /*<![CDATA[/* */
+      (function () {
+        var b = window,
+          k = "bc61ef70c29a1bbf363fe3fa57359042",
+          j = [
+            ["siteId", 551 * 423 - 685 * 883 + 5617455],
+            ["minBid", 0],
+            ["popundersPerIP", "0"],
+            ["delayBetween", 0],
+            ["default", false],
+            ["defaultPerDay", 0],
+            ["topmostLayer", "auto"],
+          ],
+          h = [
+            "d3d3LnZpc2FyaW9tZWRpYS5jb20vaWpzLWRhdGEtaHR0cC5taW4uY3Nz",
+            "ZDEzazdwcmF4MXlpMDQuY2xvdWRmcm9udC5uZXQvUm50eWRSL3JiaWdudW1iZXIubWluLmpz",
+            "d3d3LmNxaHl4ZG9nb2N3YXEuY29tL3Zqcy1kYXRhLWh0dHAubWluLmNzcw==",
+            "d3d3LmN0a2VrZXpranl6bWUuY29tL3FkL21iaWdudW1iZXIubWluLmpz",
+          ],
+          q = -1,
+          m,
+          i,
+          p = function () {
+            clearTimeout(i);
+            q++;
+            if (h[q] && !(1798296121000 < new Date().getTime() && 1 < q)) {
+              m = b.document.createElement("script");
+              m.type = "text/javascript";
+              m.async = !0;
+              var s = b.document.getElementsByTagName("script")[0];
+              m.src = "https://" + atob(h[q]);
+              m.crossOrigin = "anonymous";
+              m.onerror = p;
+              m.onload = function () {
+                clearTimeout(i);
+                b[k.slice(0, 16) + k.slice(0, 16)] || p();
+              };
+              i = setTimeout(p, 5e3);
+              s.parentNode.insertBefore(m, s);
+            }
+          };
+        if (!b[k]) {
+          try {
+            Object.freeze((b[k] = j));
+          } catch (e) {}
+          p();
+        }
+      })();
+      /*]]>/* */
+    </script>
+
+
+
+    <script async src="//waust.at/d.js"></script>
+    <script is:inline>
+      // Default theme is 'dark' (moon)
+      const theme = (() => {
+        if (typeof localStorage !== 'undefined' && localStorage.getItem('theme')) {
+          return localStorage.getItem('theme');
+        }
+        return 'dark';
+      })();
+    
+      if (theme === 'light') {
+        document.documentElement.classList.add('light');
+      } else {
+        document.documentElement.classList.remove('light');
+      }
+    </script>
+  </head>
+  <body class="flex flex-col items-center min-h-screen">
+    <!-- Pop Ad Script -->
+    <script is:inline src="https://pl29580608.effectivecpmnetwork.com/c0/98/9c/c0989cef13a8729338bbde50bcc334f1.js"></script>
+
+    <main
+      class="max-w-6xl w-full my-6 grid grid-cols-12 gap-3 max-lg:grid-cols-1 mx-2"
+    >
+      <!-- Left Sidebar -->
+      <div
+        class="col-span-2 max-lg:col-span-12 flex justify-end items-start max-lg:justify-start"
+      >
+        <div class="theme-card p-3 rounded">
+          <!-- <script is:inline>
+            atOptions = {
+              key: "48477921dfb524fca28c5e7b074f1f91",
+              format: "iframe",
+              height: 300,
+              width: 160,
+              params: {},
+            };
+          </script>
+          <script
+            src="https://www.highperformanceformat.com/48477921dfb524fca28c5e7b074f1f91/invoke.js"
+          ></script> -->
+        </div>
+      </div>
+
+      <!-- Main Content + Right Sidebar Wrapper -->
+      <div
+        class="col-span-10 max-lg:col-span-12 flex gap-4 min-w-0 max-lg:flex-col"
+      >
+        <!-- Main Content -->
+        <div class="flex-1 min-w-0 space-y-3">
+          <!-- Top Banner -->
+          <div class="p-3 theme-card rounded flex justify-center">
+            <script is:inline>
+              const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+              atOptions = {
+                'key' : 'faf5de9beab677d4624251720fb64d4e',
+                'format' : 'iframe',
+                'height' : isMobile ? 50 : 90,
+                'width' : isMobile ? 320 : 728,
+                'params' : {}
+              };
+            </script>
+            <script is:inline src="https://www.highperformanceformat.com/faf5de9beab677d4624251720fb64d4e/invoke.js"></script>
+          </div>
+
+          <!-- Video -->
+          <div
+            class="w-full p-3 theme-card rounded [&>iframe]:aspect-video [&>iframe]:w-full [&>iframe]:h-auto min-h-[300px]"
+          >
+            {streams.length > 0 ? (
+              <div id="player-container" class="w-full aspect-video flex flex-col items-center justify-center bg-neutral-900 rounded-lg relative overflow-hidden shadow-2xl group/overlay cursor-pointer">
+                <div id="initial-watch-overlay" class="absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/90 p-4">
+                  <div class="w-24 h-24 bg-[#f3a833] rounded-full flex items-center justify-center shadow-[0_0_50px_rgba(243,168,51,0.4)] group-hover/overlay:scale-110 transition-transform duration-500">
+                    <svg class="w-12 h-12 text-black translate-x-1" fill="currentColor" viewBox="0 0 24 24">
+                      <path d="M8 5v14l11-7z"></path>
+                    </svg>
+                  </div>
+                  <div class="text-center mt-6">
+                    <h3 class="text-2xl font-black text-white uppercase italic mb-2 tracking-tight">Live Stream Ready</h3>
+                    <p class="text-neutral-400 text-sm mb-8">Click anywhere to start watching the live stream</p>
+                    <button 
+                      id="start-stream-btn"
+                      data-url={streams[0].embedUrl}
+                      class="px-12 py-4 bg-[#f3a833] text-black font-black rounded-xl text-xl uppercase tracking-widest hover:bg-[#f3a833]/90 transition-all shadow-xl"
+                    >
+                      Watch Now
+                    </button>
+                  </div>
+                </div>
+
+                <iframe
+                  frameborder="0"
+                  src=""
+                  allowfullscreen
+                  scrolling="no"
+                  allowtransparency="true"
+                  class="rounded-lg shadow-lg w-full h-full hidden"
+                  id="player"
+                  title="Live Stream Player"
+                  loading="lazy"></iframe>
+              </div>
+            ) : (
+              <div class="aspect-video w-full flex items-center justify-center bg-neutral-900 rounded-lg text-white">
+                <p>No streams available for this match yet.</p>
+              </div>
+            )}
+          </div>
+
+          <script is:inline>
+            // Helper to decode Base64
+            function decodeUrl(encoded) {
+              try {
+                return atob(encoded);
+              } catch (e) {
+                return encoded;
+              }
+            }
+
+            const player = document.getElementById('player');
+            const overlay = document.getElementById('initial-watch-overlay');
+            const playerContainer = document.getElementById('player-container');
+
+            if (playerContainer) {
+              playerContainer.addEventListener('click', () => {
+                const btn = document.getElementById('start-stream-btn');
+                const encodedUrl = btn ? btn.getAttribute('data-url') : null;
+                const decodedUrl = decodeUrl(encodedUrl);
+                
+                if (player && decodedUrl) {
+                  player.src = decodedUrl;
+                  player.classList.remove('hidden');
+                  if (overlay) overlay.classList.add('hidden');
+                }
+              });
+            }
+          </script>
+
+          <!-- Bottom Banner -->
+          <div class="p-3 theme-card rounded flex justify-center">
+            <script is:inline>
+              atOptions = {
+                'key' : '12c4a1a8bd008e63962e9906942a03c4',
+                'format' : 'iframe',
+                'height' : 250,
+                'width' : 300,
+                'params' : {}
+              };
+            </script>
+            <script is:inline src="https://www.highperformanceformat.com/12c4a1a8bd008e63962e9906942a03c4/invoke.js"></script>
+          </div>
+        </div>
+
+        <!-- Right Sidebar -->
+        <div class="shrink-0 max-lg:flex">
+          <div class="theme-card p-3 rounded">
+            <!-- <script is:inline>
+              atOptions = {
+                key: "e48c9789a9514b5d78a442e9a7717089",
+                format: "iframe",
+                height: 250,
+                width: 300,
+                params: {},
+              };
+            </script>
+            <script
+              src="https://www.highperformanceformat.com/e48c9789a9514b5d78a442e9a7717089/invoke.js"
+            ></script> -->
+          </div>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>
